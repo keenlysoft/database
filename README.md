@@ -79,7 +79,9 @@ try {
 
 ## Security Notes
 
-Prefer prepared operations such as `pwhere()` when values originate from users or external systems. Methods that accept raw SQL fragments are intended for trusted application code only.
+Use arrays for values in `where()`, `pwhere()`, `inWhere()`, `Update()` and `Delete()`. The driver binds these values separately. Pass numeric increments to `UpdateCounter()`. Array updates treat strings as data even with the row-count option (`false`).
+
+Use simple column names in array keys, `groupBy()` and `orderBy()`. Sorting accepts a comma-separated list with optional `ASC` or `DESC`. Map user choices to columns your application permits. Raw SQL strings, including string conditions, subqueries and select expressions, are for trusted application code only.
 
 Store production database and Redis credentials outside version control. Review generated configuration before deployment.
 
@@ -91,7 +93,7 @@ Run the local smoke test:
 composer test
 ```
 
-The smoke test does not require a live database server. It verifies SQL generation and model array access behavior.
+This runs SQL generation and model tests, then exercises CRUD, counters and pagination with PDO SQLite in memory. Install `pdo_sqlite` for the full suite. Run `php tests/smoke.php` for the driver-free subset.
 
 ## Roadmap
 

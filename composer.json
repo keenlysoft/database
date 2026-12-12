@@ -26,7 +26,7 @@
 	"type" : "library",
 	"homepage" : "https://github.com/keenlysoft/database",
 	"scripts" : {
-		"test" : "php tests/smoke.php"
+		"test" : "php tests/pdo.php"
 	},
 	"support" : {
 		"email" : "qiaopi520@qq.com",

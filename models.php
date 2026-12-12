@@ -94,10 +94,20 @@ class models extends ActiveRecord implements \ArrayAccess{
      */
     public static function UpdateCounter($cont,$condition = ''){
         $command = self::lectionClass(get_called_class());
-        foreach ($cont as $name => $value){
-            $cont[$name] = "`$name`+$value";
+        $assignments = [];
+        $increments = [];
+        foreach ($cont as $name => $value) {
+            if (!is_numeric($value) || !is_finite((float) $value)) {
+                throw new \InvalidArgumentException('Counter increments must be numeric.');
+            }
+            $column = $command->quoteIdentifier($name);
+            $key = 'increment_'.count($increments);
+            $assignments[] = $column.' = '.$column.' + :'.$key;
+            $increments[$key] = $value;
         }
-        return $command->Update($cont,$condition,false);
+        $sql = $command->dealUpdateSQL($command->GetTable(), implode(', ', $assignments), $condition, false);
+        $command->writeParams += $increments;
+        return $command->executeWrite($sql, false);
         
     }
     

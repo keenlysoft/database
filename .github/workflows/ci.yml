@@ -24,6 +24,7 @@ jobs:
         with:
           php-version: ${{ matrix.php }}
           tools: composer:v2
+          extensions: pdo_sqlite
 
       - name: Validate composer.json
         run: composer validate --strict --no-check-publish

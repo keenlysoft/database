@@ -38,15 +38,13 @@ class ActiveRecord extends BaseActiveRecord implements ActiveRecordInterface
 
     private $child;
 
-    private $arWhere;
+    private $arWhere = '';
 
-    private $pWhere;
-
-    protected $_pstr;
+    private $querySuffix = '';
 
     protected static $Pre;
 
-    protected $_pval;
+    protected $_pval = [];
 
     protected $isPretreatment = FALSE;
 
@@ -60,9 +58,8 @@ class ActiveRecord extends BaseActiveRecord implements ActiveRecordInterface
     {
         $this->select = '';
         $this->arWhere = '';
-        $this->pWhere = '';
+        $this->querySuffix = '';
         $this->sqlstr = '';
-        $this->_pstr = '';
         $this->_pval = [];
         $this->isPretreatment = false;
         $this->isAr = false;
@@ -129,7 +126,11 @@ class ActiveRecord extends BaseActiveRecord implements ActiveRecordInterface
 
     private function disposeSelectSQL()
     {
-        $this->select .= 'SELECT ' . (empty($this->_sqlAR['select']) ? ' * ' : $this->_sqlAR['select']) . $this->ProcessingTable();
+        $fields = $this->_sqlAR['select'] ?? '*';
+        if (is_array($fields)) {
+            $fields = implode(', ', array_map([$this, 'quoteIdentifier'], $fields));
+        }
+        $this->select .= 'SELECT ' . ($fields ?: '*') . $this->ProcessingTable();
     }
 
     public function where()
@@ -198,24 +199,13 @@ class ActiveRecord extends BaseActiveRecord implements ActiveRecordInterface
      */
     public function likeWhere($field, $key, $around = 'a')
     {
-        if ($this->arWhere) {
-            $this->arWhere = $this->arWhere . ' and ';
+        if (!in_array($around, ['a', 'l', 'r'], true)) {
+            throw new \InvalidArgumentException('Invalid LIKE direction.');
         }
-        $this->find = true;
         $field = $this->quoteIdentifier($field);
-        $key = $this->quoteLikeValue($key);
-        switch ($around) {
-            case 'a':
-                $this->arWhere .= " $field like('%$key%')";
-                break;
-            case 'r':
-                $this->arWhere .= " $field like('%$key')";
-                break;
-            case 'l':
-                $this->arWhere .= " $field like('$key%')";
-                break;
-        }
-        return $this;
+        $key = strtr((string) $key, ['!' => '!!', '%' => '!%', '_' => '!_']);
+        $pattern = ($around === 'l' ? '' : '%').$key.($around === 'r' ? '' : '%');
+        return $this->appendPredicate($field.' LIKE '.$this->selectParam($pattern)." ESCAPE '!'");
     }
 
     /**
@@ -229,9 +219,9 @@ class ActiveRecord extends BaseActiveRecord implements ActiveRecordInterface
         $m = $this->normalizeNonNegativeInteger($m, 'limit');
         $n = $this->normalizeNonNegativeInteger($n, 'offset');
         if ($n == 0) {
-            $this->arWhere .= " limit $m";
+            $this->querySuffix .= " limit $m";
         } else {
-            $this->arWhere .= " limit $m,$n";
+            $this->querySuffix .= " limit $m,$n";
         }
         return $this;
     }
@@ -245,7 +235,7 @@ class ActiveRecord extends BaseActiveRecord implements ActiveRecordInterface
     public function offset($n)
     {
         $n = $this->normalizeNonNegativeInteger($n, 'offset');
-        $this->arWhere .= " offset $n";
+        $this->querySuffix .= " offset $n";
         return $this;
     }
 
@@ -257,7 +247,7 @@ class ActiveRecord extends BaseActiveRecord implements ActiveRecordInterface
      */
     public function orderBy($firldsort)
     {
-        $this->arWhere .= " ORDER BY ".$this->formatOrderBy($firldsort)." ";
+        $this->querySuffix .= " ORDER BY ".$this->formatOrderBy($firldsort);
         return $this;
     }
 
@@ -266,7 +256,7 @@ class ActiveRecord extends BaseActiveRecord implements ActiveRecordInterface
      */
     public function groupBy($by)
     {
-        $this->arWhere .= " GROUP BY ".$this->formatIdentifierList($by);
+        $this->querySuffix .= " GROUP BY ".$this->formatIdentifierList($by);
         return $this;
     }
 
@@ -275,46 +265,53 @@ class ActiveRecord extends BaseActiveRecord implements ActiveRecordInterface
      */
     public function inWhere()
     {
-        $this->find = true;
-        if (2 == func_num_args()) {
-            $change = function ($str) {
-                return $this->quoteSqlLiteral($str);
-            };
-            $filed = func_get_arg(0);
-            $filed = $this->quoteIdentifier($filed);
-            $getArgs = func_get_arg(1);
-            if (is_array($getArgs)) {
-                $indata = implode(",", array_map($change, $getArgs));
-                $sql = "$filed in ({$indata})";
-            } else {
-                $sql = "$filed in ({$getArgs})";
-            }
-            $this->arWhere .= $sql;
+        if (func_num_args() !== 2) {
+            throw new \InvalidArgumentException('Expected a field and a list of values.');
         }
+        $field = $this->quoteIdentifier(func_get_arg(0));
+        $values = func_get_arg(1);
+        if (is_array($values)) {
+            if (!$values) {
+                return $this->appendPredicate('0 = 1');
+            }
+            $values = implode(', ', array_map([$this, 'selectParam'], $values));
+        }
+        // A raw subquery remains supported for trusted application code.
+        return $this->appendPredicate($field.' IN ('.$values.')');
+    }
+
+    private function selectParam($value)
+    {
+        $this->isPretreatment = true;
+        $key = ':p'.count($this->_pval);
+        $this->_pval[$key] = $value;
+        return $key;
+    }
+
+    private function appendPredicate($condition, $join = 'AND')
+    {
+        $this->arWhere .= ($this->arWhere === '' ? '' : ' '.$join.' ').$condition;
         return $this;
     }
 
-    // '',[];
-    // @todo 预处理语句处理
-    private function disposePrepare($params, $operator = ' = ', $bit = ' AND ')
+    private function disposePrepare($params, $operator = '=', $bit = 'AND')
     {
-        $this->find = true;
-        if (is_array($params)) {
-            $Prepare = '';
-            $prepareArray = [];
-            foreach ($params as $field => $pval) {
-                $quotedField = $this->quoteIdentifier($field);
-                $placeholder = ':'.$this->placeholderName($field);
-                if ($this->endkey($params) == $field) {
-                    $Prepare .= $quotedField . ' ' . $operator . ' ' . $placeholder;
-                } else {
-                    $Prepare .= $quotedField . ' ' . $operator . ' ' . $placeholder . $this->judgeCount($params, " $bit ");
-                }
-                $prepareArray[$placeholder] = $pval;
+        $operator = strtoupper(trim($operator));
+        $bit = strtoupper(trim($bit));
+        if (!in_array($operator, ['=', '!=', '<>', '<', '>', '<=', '>=', '<=>', 'LIKE', 'NOT LIKE'], true)
+            || !in_array($bit, ['AND', 'OR'], true)) {
+            throw new \InvalidArgumentException('Invalid comparison or logical operator.');
+        }
+        if (!is_array($params) || !$params) {
+            throw new \InvalidArgumentException('Expected a non-empty set of conditions.');
+        }
+        foreach ($params as $field => $value) {
+            $column = $this->quoteIdentifier($field);
+            if ($value === null && in_array($operator, ['=', '!=', '<>'], true)) {
+                $this->appendPredicate($column.($operator === '=' ? ' IS NULL' : ' IS NOT NULL'), $bit);
+            } else {
+                $this->appendPredicate($column.' '.$operator.' '.$this->selectParam($value), $bit);
             }
-            $this->isPretreatment = true;
-            $this->_pstr .= empty($this->_pstr) ? $Prepare : $bit . $Prepare;
-            $this->_pval = empty($this->_pval) ? $prepareArray : array_merge($this->_pval, $prepareArray);
         }
         return $this;
     }
@@ -347,64 +344,35 @@ class ActiveRecord extends BaseActiveRecord implements ActiveRecordInterface
      */
     public function Update($data, $where, $p = true)
     {
-        if ($p) {
-            return $this->preparedUpdate($data, $where);
-        }
-        return $this->NotPreparedUpdate($data, $where);
+        $sql = $this->dealUpdateSQL($this->GetTable(), $data ?: $this->_ar, $where, $p);
+        return $this->executeWrite($sql, $p);
     }
 
     public function Delete($where)
     {
-        return $this->DeleteExec($where);
+        return $this->executeWrite($this->dealDeleteSQL($this->GetTable(), $where), false);
     }
 
-    // prepared Update func
-    private function preparedUpdate($data, $where)
+    protected function executeWrite($sql, $returnSuccess)
     {
-        $sqldata = empty($data) ? $this->_ar : $data;
-        $sql = $this->dealUpdateSQL($this->GetTable(), $sqldata, $where);
-        $phl = $this->dbh->prepare($sql);
-        $res = $phl->execute($sqldata);
-        $this->initialize();
-        return $res;
+        $statement = $this->dbh->prepare($sql);
+        $success = $statement->execute($this->writeParams);
+        $this->writeParams = [];
+        if ($returnSuccess) {
+            $this->initialize();
+            return $success;
+        }
+        return $success ? $statement->rowCount() : false;
     }
 
-    // not prepared Update func
-    private function NotPreparedUpdate($data, $where)
-    {
-        $sqldata = empty($data) ? $this->_ar : $data;
-        $sql = $this->dealUpdateSQL($this->GetTable(), $sqldata, $where, false);
-        return $this->exec($sql);
-    }
-
-    // EXEC DELETE
-    private function DeleteExec($where)
-    {
-        $sql = $this->dealDeleteSQL($this->GetTable(), $where);
-        return $this->exec($sql);
-    }
-
-    private function disposeWhereParams($params, $operator = ' = ', $bit = ' AND ')
+    private function disposeWhereParams($params)
     {
         $this->find = true;
-        if (! $this->dbh) {
+        if (!$this->dbh) {
             $this->setDB();
             $this->disposeSelectSQL();
         }
-        $sql = '';
-        if (is_array($params)) {
-            foreach ($params as $name => $value) {
-                if ($this->endkey($params) == $name) {
-                    $sql .= $this->quoteIdentifier($name) . " {$operator} " . $this->dbh->quote($value);
-                } else {
-                    $sql .= $this->quoteIdentifier($name) . " {$operator} " . $this->dbh->quote($value) . $this->judgeCount($params, " $bit ");
-                }
-            }
-            $this->arWhere .= empty($this->arWhere) ? $sql : $bit . $sql;
-        } else {
-            $this->arWhere .= empty($this->arWhere) ? $params : $bit . $params;
-        }
-        return $this;
+        return is_array($params) ? $this->disposePrepare($params) : $this->appendPredicate($params);
     }
 
     /**
@@ -425,7 +393,9 @@ class ActiveRecord extends BaseActiveRecord implements ActiveRecordInterface
             self::$Pre = $this->bindSql();
             if (! $param)
                 return self::$Pre->queryString;
-            return $this->dbh->pall(self::$Pre);
+            $rows = $this->dbh->pall(self::$Pre);
+            $this->initialize();
+            return $rows;
         }
         $bind = $this->bindSql();
         if (! $param)
@@ -452,7 +422,9 @@ class ActiveRecord extends BaseActiveRecord implements ActiveRecordInterface
             self::$Pre = $this->bindSql();
             if (! $param)
                 return self::$Pre->queryString;
-            return $this->dbh->pone($this->bindSql());
+            $row = $this->dbh->pone(self::$Pre);
+            $this->initialize();
+            return $row;
         }
         $bind = $this->bindSql();
         if (! $param)
@@ -470,16 +442,18 @@ class ActiveRecord extends BaseActiveRecord implements ActiveRecordInterface
     {
         $sql = $this->sqlstr = $this->StringSql();
         if ($this->isPretreatment) {
-            $phl = $this->dbh->prepare($sql);
-            foreach ($this->_pval as $filed => $name) {
-                $phl->bindValue("$filed", $name);
-            }
-            $phl->execute();
-            return $phl;
+            return $this->executeSelect($sql);
         } else {
             $this->initialize();
             return $this->query($sql);
         }
+    }
+
+    private function executeSelect($sql)
+    {
+        $statement = $this->dbh->prepare($sql);
+        $statement->execute($this->_pval);
+        return $statement;
     }
 
     private function isPrams()
@@ -514,7 +488,7 @@ class ActiveRecord extends BaseActiveRecord implements ActiveRecordInterface
     {
         $select = "select count($param)" . $this->ProcessingTable();
         $sql = $this->StringSql($select);
-        return (int) $this->query($sql)->one()["count($param)"];
+        return (int) $this->executeSelect($sql)->fetchColumn();
     }
 
     /**
@@ -526,8 +500,9 @@ class ActiveRecord extends BaseActiveRecord implements ActiveRecordInterface
         $sql = $this->StringSql();
         $existsSql = "exists (" . $sql . ")";
         $select = 'select ' . $existsSql;
+        $exists = (bool) $this->executeSelect($select)->fetchColumn();
         $this->initialize();
-        return (bool) $this->query($select)->one()[$existsSql];
+        return $exists;
     }
 
     /**
@@ -555,10 +530,9 @@ class ActiveRecord extends BaseActiveRecord implements ActiveRecordInterface
         $this->_sqlAR['select'] = [];
         $this->sqlval = [];
         $this->arWhere = '';
-        $this->pWhere = '';
-        $this->_pval = '';
-        $this->_pstr = '';
-        $this->_ar = '';
+        $this->querySuffix = '';
+        $this->_pval = [];
+        $this->_ar = [];
         $this->select = '';
         $this->isPretreatment = false;
         $this->isAr = false;
@@ -584,20 +558,8 @@ class ActiveRecord extends BaseActiveRecord implements ActiveRecordInterface
 
     private function StringSql($select = null)
     {
-        if ($this->isPretreatment) {
-            return (isset($select) ? $select : $this->select) . ' WHERE ' . $this->arWhere . (! empty($this->arWhere) ? ' AND ' : '') . $this->_pstr;
-        } else {
-            if (isset($select)) {
-                return $select . (empty($this->arWhere) ? '' : ' WHERE ') . $this->arWhere;
-            } else {
-                return $this->select . (empty($this->arWhere) ? '' : ' WHERE ') . $this->arWhere;
-            }
-        }
-    }
-
-    private function quoteLikeValue($value)
-    {
-        return str_replace(["\\", "'", "%", "_"], ["\\\\", "''", "\\%", "\\_"], (string) $value);
+        $where = $this->arWhere === '' ? '' : ' WHERE '.$this->arWhere;
+        return ($select ?? $this->select).$where.$this->querySuffix;
     }
 
     private function normalizeNonNegativeInteger($value, $name)

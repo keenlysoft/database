@@ -21,12 +21,8 @@ class BaseActiveRecord {
 
     private   $arVal;
     
-    private   $upSql;
-    
-    private   $delete;
-    
-    private   $setSql = ' SET ';
-    
+    protected $writeParams = [];
+
     public static function className()
     {
         return get_called_class();
@@ -39,17 +35,6 @@ class BaseActiveRecord {
         return $this;
     }
    
-    
-    private function Updatesql($Table){
-        $this->upSql = "UPDATE ".$Table.' ';
-        $this->setSql = ' SET ';
-        return $this;
-    }
-    
-    private function delete($Table){
-        $this->delete = "DELETE FROM ".$Table.' ';
-        return $this;
-    }
     
     private function desoSql($ar){
         if(is_array($ar) && count($ar) >= 1){
@@ -64,82 +49,53 @@ class BaseActiveRecord {
         }
     }
    
-    //pupdate SQL
-    private function desoUpSql($ar){
-        if(is_array($ar) && count($ar) >= 1){     
-            $key = array_keys($ar);
-            foreach ($key as $filed){
-                if($filed ==  end($key)){
-                    $this->setSql .= $this->quoteIdentifier($filed).' = :'.$this->placeholderName($filed);
-                }else{
-                    $this->setSql .= $this->quoteIdentifier($filed).' = :'.$this->placeholderName($filed).$this->judgeCount($ar);
-                }
+    protected function dealUpdateSQL($t, $a, $w, $p = true)
+    {
+        $this->writeParams = [];
+        if (is_array($a)) {
+            $assignments = [];
+            foreach ($a as $field => $value) {
+                $column = $this->quoteIdentifier($field);
+                $assignments[] = $column.' = :'.$field;
+                $this->writeParams[$field] = $value;
             }
-        }else{
-            $this->setSql .= $ar;
+            $a = implode(' , ', $assignments);
         }
-        return $this->upSql.$this->setSql;
+        return 'UPDATE '.$t.' SET '.$a.$this->BindWhere($w);
     }
-    
-    
-    //desoUpdateSql func is not Prepared statements
-    private function desoUpdateSql($ar){
-        if(is_array($ar) && count($ar) >= 1){
-            $lastField = array_key_last($ar);
-            foreach ($ar as $filed => $name){
-                if($filed == $lastField){
-                    $this->setSql .= $this->quoteIdentifier($filed).' = '.$this->quoteSqlLiteral($name);
-                }else{
-                    $this->setSql .= $this->quoteIdentifier($filed).' = '.$this->quoteSqlLiteral($name).$this->judgeCount($ar);
-                }
-            }
-        }else{
-            $this->setSql .= $ar;
-        }
-        return $this->upSql.$this->setSql;
+
+    protected function dealDeleteSQL($t, $w)
+    {
+        $this->writeParams = [];
+        return 'DELETE FROM '.$t.$this->BindWhere($w);
     }
-    
-    /**
-     * @name  Prepared update deal
-     * @param unknown $t
-     * @param unknown $a
-     * @param string $w is wherw 
-     */
-    protected function dealUpdateSQL($t,$a,$w,$p = true){
-        $Usql = $this->Updatesql($t);
-        $Usql = !$p?$Usql->desoUpdateSql($a):$Usql->desoUpSql($a);
-        $Usql .= $this->BindWhere($w);
-        return $Usql;
-    }
-    
-    
-    
-    
-    //deal delete sql function
-    protected function dealDeleteSQL($t,$w){
-        $this->delete($t);
-        $this->delete .= $this->BindWhere($w);
-        return $this->delete;
-    }
-   
-    
-    //bind where
-    private function BindWhere($w){
-        if (isset($w) && is_array($w)){
-            $where = '';
-            foreach ($w as $f => $v){
-                if($this->endkey($w) == $f){
-                    $where .= $this->quoteIdentifier($f).' = '.$this->quoteSqlLiteral($v);
-                }else{
-                    $where .= $this->quoteIdentifier($f).' = '.$this->quoteSqlLiteral($v).$this->judgeCount($w,' AND ');
-                }
-            }
+
+    private function BindWhere($where)
+    {
+        if (is_string($where) && trim($where) !== '') {
             return ' WHERE '.$where;
         }
-           return ' WHERE '.$w;
+        if (!is_array($where) || !$where) {
+            throw new \InvalidArgumentException('A write condition is required.');
+        }
+        $conditions = [];
+        foreach ($where as $field => $value) {
+            $column = $this->quoteIdentifier($field);
+            if ($value === null) {
+                $conditions[] = $column.' IS NULL';
+                continue;
+            }
+            // SET and WHERE can refer to the same column.
+            $key = 'where_'.count($conditions);
+            while (array_key_exists($key, $this->writeParams)) {
+                $key = '_'.$key;
+            }
+            $conditions[] = $column.' = :'.$key;
+            $this->writeParams[$key] = $value;
+        }
+        return ' WHERE '.implode(' AND ', $conditions);
     }
-    
-    
+
     protected function endkey($array){
         end($array);
         return key($array);
@@ -151,7 +107,7 @@ class BaseActiveRecord {
      */
     protected function dealInsertSQL($t,$a){
         $this->Inseter($t)->desoSql($a);
-        $this->_paramssql .= "($this->intStr)".' value '."({$this->valueStr})";
+        $this->_paramssql .= "($this->intStr)".' values '."({$this->valueStr})";
         return $this->_paramssql;
     }
    
@@ -183,22 +139,4 @@ class BaseActiveRecord {
         return $identifier;
     }
 
-    protected function quoteSqlLiteral($value)
-    {
-        if ($value === null) {
-            return 'NULL';
-        }
-        if (is_bool($value)) {
-            return $value ? "'1'" : "'0'";
-        }
-        return "'".str_replace("'", "''", (string) $value)."'";
-    }
-    
-    
-    
-    
-    
-    
-    
-    
 }

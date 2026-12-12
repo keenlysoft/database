@@ -1,6 +1,6 @@
 <?php
 
-eval('namespace keenly\base; trait Singleton {}');
+require __DIR__.'/Singleton.php';
 
 require dirname(__DIR__).'/BaseActiveRecord.php';
 require dirname(__DIR__).'/ActiveRecordInterface.php';
@@ -40,27 +40,27 @@ class SqlBuilderFixture extends \database\BaseActiveRecord
 
 $builder = new SqlBuilderFixture();
 assertSame(
-    'insert into users (`name`,`email`) value (:name,:email)',
+    'insert into users (`name`,`email`) values (:name,:email)',
     $builder->insert('users', array('name' => 'Ada', 'email' => 'ada@example.test')),
     'Insert SQL should use placeholders.'
 );
 assertSame(
-    'UPDATE users  SET `name` = :name , `email` = :email WHERE `id` = \'7\'',
+    'UPDATE users SET `name` = :name , `email` = :email WHERE `id` = :where_0',
     $builder->update('users', array('name' => 'Ada', 'email' => 'ada@example.test'), array('id' => 7)),
     'Prepared update SQL should contain each field once.'
 );
 assertSame(
-    'UPDATE users  SET `name` = :name WHERE `id` = \'8\'',
+    'UPDATE users SET `name` = :name WHERE `id` = :where_0',
     $builder->update('users', array('name' => 'Grace'), array('id' => 8)),
     'Repeated updates should reset SQL builder state.'
 );
 assertSame(
-    'UPDATE users  SET `name` = :name WHERE `name` = \'O\'\'Reilly\'',
+    'UPDATE users SET `name` = :name WHERE `name` = :where_0',
     $builder->update('users', array('name' => 'Grace'), array('name' => "O'Reilly")),
-    'Where values should be escaped.'
+    'Where values should use separate placeholders.'
 );
 assertSame(
-    'DELETE FROM users  WHERE `id` = \'9\'',
+    'DELETE FROM users WHERE `id` = :where_0',
     $builder->deleteWhere('users', array('id' => 9)),
     'Delete SQL should include the where clause.'
 );
